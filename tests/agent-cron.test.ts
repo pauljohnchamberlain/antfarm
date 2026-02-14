@@ -115,6 +115,39 @@ async function testHttpPathPreservesAllJobFields(): Promise<void> {
   }
 }
 
+async function testHttpPathIncludesAgentIdAtArgsLevel(): Promise<void> {
+  console.log("Test: HTTP path sends agentId at args level (sibling to job)...");
+
+  const mock = mockFetch({ ok: true, result: { id: "job-789" } });
+  try {
+    const job = makeTestJob("feature-dev", "developer");
+    const result = await createAgentCronJob(job);
+
+    if (!result.ok) throw new Error(`Failed: ${result.error}`);
+
+    const httpBody = mock.calls[0].body;
+    const argsAgentId = httpBody?.args?.agentId;
+    const jobAgentId = httpBody?.args?.job?.agentId;
+
+    if (argsAgentId !== "feature-dev/developer") {
+      throw new Error(
+        `Expected agentId "feature-dev/developer" at args level, got "${argsAgentId}"`
+      );
+    }
+    console.log("  ✓ agentId at args level: feature-dev/developer");
+
+    if (jobAgentId !== "feature-dev/developer") {
+      throw new Error(
+        `Expected agentId "feature-dev/developer" in job object too, got "${jobAgentId}"`
+      );
+    }
+    console.log("  ✓ agentId preserved in job object for debugging");
+    console.log("PASS: agentId at both args and job levels\n");
+  } finally {
+    mock.restore();
+  }
+}
+
 async function testCliPathShouldPassAgentFlag(): Promise<void> {
   console.log("Test: CLI fallback path should include --agent flag...");
 
@@ -165,6 +198,7 @@ async function runTests(): Promise<void> {
   try {
     await testHttpPathIncludesAgentId();
     await testHttpPathPreservesAllJobFields();
+    await testHttpPathIncludesAgentIdAtArgsLevel();
     await testCliPathShouldPassAgentFlag();
     console.log("All tests passed! ✓\n");
     process.exit(0);

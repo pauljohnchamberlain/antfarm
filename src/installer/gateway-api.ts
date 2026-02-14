@@ -153,7 +153,7 @@ async function createAgentCronJobHTTP(job: {
     const response = await fetch(`${gateway.url}/tools/invoke`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "add", job }, sessionKey: "global" }),
+      body: JSON.stringify({ tool: "cron", args: { action: "add", job, agentId: job.agentId }, sessionKey: "global" }),
     });
 
     if (response.status === 404) return null; // signal CLI fallback
