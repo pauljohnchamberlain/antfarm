@@ -1,0 +1,29 @@
+# Progress — fix/cron-agent-routing
+
+## Completed Stories
+
+### S1: Add test infrastructure and baseline test for cron agent routing
+- Created `tests/agent-cron.test.ts`
+- Test 1: Verifies HTTP path sends agentId inside job object to gateway
+- Test 2: Verifies all job fields (name, sessionTarget, agentId, payload, enabled, schedule) are preserved in HTTP request
+- Test 3: Source-level verification that CLI fallback path should pass --agent flag (documents known bug: it currently doesn't)
+- All tests pass, typecheck passes, build passes
+
+## Codebase Patterns
+
+### Test Pattern
+- Tests use `npx tsx tests/<name>.test.ts` (no test framework, raw async/await)
+- Mock `globalThis.fetch` to intercept HTTP calls, restore after each test
+- Tests are self-contained runners with `runTests()` entry point and `process.exit(0/1)`
+- Pattern: mockFetch → call function → assert on captured calls → restore
+
+### Source Layout
+- `src/installer/gateway-api.ts` — HTTP-first + CLI fallback for cron CRUD
+- `src/installer/agent-cron.ts` — builds agent prompts and manages cron lifecycle
+- `src/installer/types.ts` — WorkflowAgent, WorkflowSpec, etc.
+- `dist/` — compiled output (import from dist in tests)
+
+### Key Bug Found
+- `createAgentCronJob` CLI fallback does NOT pass `--agent` flag with `job.agentId`
+- HTTP path correctly passes agentId in the job object body
+- Fix needed in gateway-api.ts CLI fallback section

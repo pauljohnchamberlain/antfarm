@@ -110,6 +110,10 @@ export async function createAgentCronJob(job: {
 
     args.push("--session", job.sessionTarget === "isolated" ? "isolated" : "main");
 
+    if (job.agentId) {
+      args.push("--agent", job.agentId);
+    }
+
     if (job.payload?.message) {
       args.push("--message", job.payload.message);
     }

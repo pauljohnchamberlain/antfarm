@@ -141,13 +141,12 @@ async function testCliPathShouldPassAgentFlag(): Promise<void> {
   const hasAgentCliArg = source.includes('--agent') && source.includes('job.agentId');
 
   if (!hasAgentCliArg) {
-    // This is a KNOWN BUG — the CLI fallback doesn't pass --agent flag.
-    // The test documents this gap. Once fixed, this branch won't trigger.
-    console.log("  ⚠ CLI fallback does NOT currently pass --agent flag (known bug)");
-    console.log("  ⚠ agentId is available in the job object but not forwarded to CLI args");
-  } else {
-    console.log("  ✓ CLI fallback passes --agent flag with agentId");
+    throw new Error(
+      "CLI fallback does NOT pass --agent flag with job.agentId. " +
+      "This is the core bug — cron jobs will route to the main agent instead of the workflow agent."
+    );
   }
+  console.log("  ✓ CLI fallback passes --agent flag with agentId");
 
   // Verify the job object structure carries agentId regardless
   const job = makeTestJob("test-workflow", "reviewer");
