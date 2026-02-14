@@ -9,6 +9,11 @@
 - Test 3: Source-level verification that CLI fallback path should pass --agent flag (documents known bug: it currently doesn't)
 - All tests pass, typecheck passes, build passes
 
+### S2: Fix CLI fallback in createAgentCronJob to pass --agent flag
+- Added `args.push('--agent', job.agentId)` to CLI fallback path in `src/installer/gateway-api.ts`
+- Updated test in `tests/agent-cron.test.ts` to assert `--agent` is present (previously documented as known bug, now enforced)
+- Build passes, typecheck passes, all tests pass
+
 ## Codebase Patterns
 
 ### Test Pattern
