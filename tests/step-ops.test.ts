@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 
@@ -218,5 +218,172 @@ describe("failStep", () => {
 
     const run = testDb.prepare("SELECT status FROM runs WHERE id = 'run-1'").get() as any;
     expect(run.status).toBe("failed");
+  });
+});
+
+// ── S2: Abandoned loop step tests ───────────────────────────────────
+
+function insertStory(opts: {
+  id: string;
+  runId: string;
+  storyIndex?: number;
+  storyId?: string;
+  title?: string;
+  status?: string;
+  retryCount?: number;
+  maxRetries?: number;
+}) {
+  const now = new Date().toISOString();
+  testDb.prepare(
+    `INSERT INTO stories (id, run_id, story_index, story_id, title, description, acceptance_criteria, status, retry_count, max_retries, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, '', '[]', ?, ?, ?, ?, ?)`
+  ).run(
+    opts.id,
+    opts.runId,
+    opts.storyIndex ?? 0,
+    opts.storyId ?? `story-${opts.id}`,
+    opts.title ?? "Test story",
+    opts.status ?? "pending",
+    opts.retryCount ?? 0,
+    opts.maxRetries ?? 2,
+    now,
+    now,
+  );
+}
+
+function setUpdatedAtPast(table: string, id: string, minutesAgo: number) {
+  const past = new Date(Date.now() - minutesAgo * 60 * 1000).toISOString();
+  testDb.prepare(`UPDATE ${table} SET updated_at = ? WHERE id = ?`).run(past, id);
+}
+
+describe("cleanupAbandonedSteps — loop step with stories", () => {
+  beforeEach(() => initDb());
+
+  it("resets abandoned running loop step to pending via claimStep cleanup", () => {
+    insertRun("run-1");
+    insertStep({
+      id: "s1",
+      runId: "run-1",
+      status: "running",
+      type: "loop",
+      retryCount: 0,
+      maxRetries: 2,
+    });
+    insertStory({ id: "st1", runId: "run-1", storyIndex: 0, status: "running" });
+    insertStory({ id: "st2", runId: "run-1", storyIndex: 1, status: "pending" });
+
+    // Set updated_at to >15 min ago to trigger abandonment
+    setUpdatedAtPast("steps", "s1", 20);
+    setUpdatedAtPast("stories", "st1", 20);
+
+    // claimStep triggers cleanupAbandonedSteps internally
+    const result = claimStep("test-agent");
+
+    // Step should have been reset to pending (retry 1) and then claimed
+    const step = testDb.prepare("SELECT status, retry_count FROM steps WHERE id = 's1'").get() as any;
+    // It's either pending (reset but not claimed because it's a loop step needing story logic)
+    // or running (re-claimed). Either way retry_count should be 1.
+    expect(step.retry_count).toBe(1);
+
+    // The running story should also be reset to pending
+    const story = testDb.prepare("SELECT status, retry_count FROM stories WHERE id = 'st1'").get() as any;
+    expect(story.status).toBe("pending");
+    expect(story.retry_count).toBe(1);
+  });
+
+  it("resets running stories that are abandoned", () => {
+    insertRun("run-1");
+    insertStep({ id: "s1", runId: "run-1", status: "running", type: "loop" });
+    insertStory({ id: "st1", runId: "run-1", storyIndex: 0, status: "done" });
+    insertStory({ id: "st2", runId: "run-1", storyIndex: 1, status: "running" });
+    insertStory({ id: "st3", runId: "run-1", storyIndex: 2, status: "pending" });
+
+    // Only story st2 is abandoned
+    setUpdatedAtPast("stories", "st2", 20);
+    // Step also abandoned
+    setUpdatedAtPast("steps", "s1", 20);
+
+    claimStep("test-agent");
+
+    const st2 = testDb.prepare("SELECT status, retry_count FROM stories WHERE id = 'st2'").get() as any;
+    expect(st2.status).toBe("pending");
+    expect(st2.retry_count).toBe(1);
+
+    // st1 (done) should be unaffected
+    const st1 = testDb.prepare("SELECT status FROM stories WHERE id = 'st1'").get() as any;
+    expect(st1.status).toBe("done");
+
+    // st3 (pending) should be unaffected
+    const st3 = testDb.prepare("SELECT status FROM stories WHERE id = 'st3'").get() as any;
+    expect(st3.status).toBe("pending");
+  });
+
+  it("fails step, stories, and run when retry count exhausted on abandonment", () => {
+    insertRun("run-1");
+    insertStep({
+      id: "s1",
+      runId: "run-1",
+      status: "running",
+      type: "loop",
+      retryCount: 1,
+      maxRetries: 2,
+    });
+    insertStory({ id: "st1", runId: "run-1", storyIndex: 0, status: "done" });
+    insertStory({ id: "st2", runId: "run-1", storyIndex: 1, status: "running", retryCount: 1, maxRetries: 2 });
+
+    setUpdatedAtPast("steps", "s1", 20);
+    setUpdatedAtPast("stories", "st2", 20);
+
+    claimStep("test-agent");
+
+    // Step should be failed (retry 1 + 1 = 2 >= max_retries 2)
+    const step = testDb.prepare("SELECT status, retry_count FROM steps WHERE id = 's1'").get() as any;
+    expect(step.status).toBe("failed");
+    expect(step.retry_count).toBe(2);
+
+    // Run should be failed
+    const run = testDb.prepare("SELECT status FROM runs WHERE id = 'run-1'").get() as any;
+    expect(run.status).toBe("failed");
+
+    // Story st2 should also be failed
+    const st2 = testDb.prepare("SELECT status FROM stories WHERE id = 'st2'").get() as any;
+    expect(st2.status).toBe("failed");
+  });
+
+  it("reproduces the exact bug: loop step with stories, agent ends without complete/fail", () => {
+    // Simulate: planner created stories, developer step claimed story, agent session ended
+    insertRun("run-1", "wf-1", { task: "build feature" });
+    insertStep({
+      id: "s1",
+      runId: "run-1",
+      stepId: "implement",
+      agentId: "feature-dev/developer",
+      status: "running",
+      type: "loop",
+      retryCount: 0,
+      maxRetries: 2,
+    });
+
+    // 3 stories: first done, second running (abandoned), third pending
+    insertStory({ id: "st1", runId: "run-1", storyIndex: 0, status: "done" });
+    insertStory({ id: "st2", runId: "run-1", storyIndex: 1, status: "running" });
+    insertStory({ id: "st3", runId: "run-1", storyIndex: 2, status: "pending" });
+
+    // Agent ended 20 minutes ago without calling complete/fail
+    setUpdatedAtPast("steps", "s1", 20);
+    setUpdatedAtPast("stories", "st2", 20);
+
+    // Next heartbeat triggers claimStep which runs cleanup
+    const result = claimStep("feature-dev/developer");
+
+    // After cleanup: step reset to pending (retry 1), st2 reset to pending (retry 1)
+    // Then claimStep should find and re-claim it
+    // The step should be running again with the next pending story (st2, now reset)
+    expect(result.found).toBe(true);
+    expect(result.runId).toBe("run-1");
+
+    // Run should still be running (not failed)
+    const run = testDb.prepare("SELECT status FROM runs WHERE id = 'run-1'").get() as any;
+    expect(run.status).toBe("running");
   });
 });
