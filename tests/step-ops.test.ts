@@ -291,6 +291,33 @@ describe("cleanupAbandonedSteps — loop step with stories", () => {
     expect(story.retry_count).toBe(1);
   });
 
+  it("does not mark freshly updated sqlite datetime strings as abandoned", () => {
+    insertRun("run-1");
+    insertStep({
+      id: "s1",
+      runId: "run-1",
+      status: "running",
+      type: "loop",
+      retryCount: 0,
+      maxRetries: 2,
+    });
+    insertStory({ id: "st1", runId: "run-1", storyIndex: 0, status: "running" });
+
+    // Simulate sqlite datetime('now') format (space separator, no timezone)
+    testDb.prepare("UPDATE steps SET updated_at = datetime('now') WHERE id = 's1'").run();
+    testDb.prepare("UPDATE stories SET updated_at = datetime('now') WHERE id = 'st1'").run();
+
+    claimStep("test-agent");
+
+    const step = testDb.prepare("SELECT status, retry_count FROM steps WHERE id = 's1'").get() as any;
+    const story = testDb.prepare("SELECT status, retry_count FROM stories WHERE id = 'st1'").get() as any;
+
+    expect(step.status).toBe("running");
+    expect(step.retry_count).toBe(0);
+    expect(story.status).toBe("running");
+    expect(story.retry_count).toBe(0);
+  });
+
   it("resets running stories that are abandoned", () => {
     insertRun("run-1");
     insertStep({ id: "s1", runId: "run-1", status: "running", type: "loop" });

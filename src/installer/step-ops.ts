@@ -202,12 +202,14 @@ const ABANDONED_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
  */
 function cleanupAbandonedSteps(): void {
   const db = getDb();
-  const cutoff = new Date(Date.now() - ABANDONED_THRESHOLD_MS).toISOString();
+  const abandonedThresholdSeconds = Math.floor(ABANDONED_THRESHOLD_MS / 1000);
 
-  // Find running steps that haven't been updated recently
+  // Find running steps that haven't been updated recently.
+  // Use unixepoch() comparison so mixed timestamp formats (ISO and sqlite datetime)
+  // are compared by actual time, not lexicographic string order.
   const abandonedSteps = db.prepare(
-    "SELECT id, step_id, run_id, retry_count, max_retries FROM steps WHERE status = 'running' AND updated_at < ?"
-  ).all(cutoff) as { id: string; step_id: string; run_id: string; retry_count: number; max_retries: number }[];
+    "SELECT id, step_id, run_id, retry_count, max_retries FROM steps WHERE status = 'running' AND COALESCE(unixepoch(updated_at), 0) < (unixepoch('now') - ?)"
+  ).all(abandonedThresholdSeconds) as { id: string; step_id: string; run_id: string; retry_count: number; max_retries: number }[];
 
   for (const step of abandonedSteps) {
     const newRetry = step.retry_count + 1;
@@ -235,8 +237,8 @@ function cleanupAbandonedSteps(): void {
 
   // Also reset any running stories that are abandoned
   const abandonedStories = db.prepare(
-    "SELECT id, retry_count, max_retries, run_id FROM stories WHERE status = 'running' AND updated_at < ?"
-  ).all(cutoff) as { id: string; retry_count: number; max_retries: number; run_id: string }[];
+    "SELECT id, retry_count, max_retries, run_id FROM stories WHERE status = 'running' AND COALESCE(unixepoch(updated_at), 0) < (unixepoch('now') - ?)"
+  ).all(abandonedThresholdSeconds) as { id: string; retry_count: number; max_retries: number; run_id: string }[];
 
   for (const story of abandonedStories) {
     const newRetry = story.retry_count + 1;
