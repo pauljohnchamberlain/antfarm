@@ -32,3 +32,8 @@
 - `createAgentCronJob` CLI fallback does NOT pass `--agent` flag with `job.agentId`
 - HTTP path correctly passes agentId in the job object body
 - Fix needed in gateway-api.ts CLI fallback section
+
+### S1 (sanity): Verify build and test baseline passes
+- Build (`npm run build`): exits 0, no errors, typecheck clean
+- Tests (`npm test`): 17/17 pass across 3 test files (gateway-agent-routing, cron-delivery-fallback, step-ops)
+- Confirms timestamp parse fix branch is stable
