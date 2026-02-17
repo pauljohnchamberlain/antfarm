@@ -10,9 +10,13 @@ vi.mock("../src/db.js", () => ({
   getDbPath: () => ":memory:",
 }));
 
+const { emitEventMock } = vi.hoisted(() => ({
+  emitEventMock: vi.fn(),
+}));
+
 // Mock events (writes to filesystem)
 vi.mock("../src/installer/events.js", () => ({
-  emitEvent: () => {},
+  emitEvent: emitEventMock,
 }));
 
 // Mock agent-cron (filesystem + gateway calls)
@@ -21,6 +25,10 @@ vi.mock("../src/installer/agent-cron.js", () => ({
 }));
 
 import { claimStep, completeStep, failStep } from "../src/installer/step-ops.js";
+
+beforeEach(() => {
+  emitEventMock.mockClear();
+});
 
 function initDb() {
   testDb = new DatabaseSync(":memory:");
@@ -205,9 +213,9 @@ describe("failStep", () => {
     expect(step.retry_count).toBe(1);
   });
 
-  it("fails the run when retries are exhausted", () => {
-    insertRun("run-1");
-    insertStep({ id: "s1", runId: "run-1", status: "running", retryCount: 2, maxRetries: 2 });
+  it("fails the run when retries are exhausted and emits escalation", () => {
+    insertRun("run-1", "wf-1");
+    insertStep({ id: "s1", runId: "run-1", stepId: "implement", status: "running", retryCount: 2, maxRetries: 2 });
 
     const result = failStep("s1", "still broken");
     expect(result.retrying).toBe(false);
@@ -218,6 +226,16 @@ describe("failStep", () => {
 
     const run = testDb.prepare("SELECT status FROM runs WHERE id = 'run-1'").get() as any;
     expect(run.status).toBe("failed");
+
+    const escalation = emitEventMock.mock.calls
+      .map((c) => c[0])
+      .find((evt) => evt?.event === "run.escalated");
+
+    expect(escalation).toBeTruthy();
+    expect(escalation.runId).toBe("run-1");
+    expect(escalation.workflowId).toBe("wf-1");
+    expect(escalation.stepId).toBe("implement");
+    expect(String(escalation.detail)).toContain("last_error=still broken");
   });
 });
 

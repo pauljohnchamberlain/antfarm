@@ -31,6 +31,18 @@ function getWorkflowId(runId: string): string | undefined {
   } catch { return undefined; }
 }
 
+function emitRetryExhaustedEscalation(runId: string, failedStep: string, lastError: string, reason: string): void {
+  const workflowId = getWorkflowId(runId);
+  emitEvent({
+    ts: new Date().toISOString(),
+    event: "run.escalated",
+    runId,
+    workflowId,
+    stepId: failedStep,
+    detail: `ESCALATION (${reason}) workflow=${workflowId ?? "unknown"} run=${runId} step=${failedStep} last_error=${lastError}`,
+  });
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────
 
 /**
@@ -225,6 +237,7 @@ function cleanupAbandonedSteps(): void {
       emitEvent({ ts: new Date().toISOString(), event: "step.timeout", runId: step.run_id, workflowId: wfId, stepId: step.step_id, detail: `Retries exhausted — step failed` });
       emitEvent({ ts: new Date().toISOString(), event: "step.failed", runId: step.run_id, workflowId: wfId, stepId: step.step_id, detail: "Agent abandoned step without completing" });
       emitEvent({ ts: new Date().toISOString(), event: "run.failed", runId: step.run_id, workflowId: wfId, detail: "Step abandoned and retries exhausted" });
+      emitRetryExhaustedEscalation(step.run_id, step.step_id, "Agent abandoned step without completing", "retry_exhausted");
       scheduleRunCronTeardown(step.run_id);
     } else {
       // Reset to pending for retry
@@ -500,6 +513,7 @@ function handleVerifyEachCompletion(
         const wfId = getWorkflowId(verifyStep.run_id);
         emitEvent({ ts: new Date().toISOString(), event: "story.failed", runId: verifyStep.run_id, workflowId: wfId, stepId: verifyStep.id });
         emitEvent({ ts: new Date().toISOString(), event: "run.failed", runId: verifyStep.run_id, workflowId: wfId, detail: "Verification retries exhausted" });
+        emitRetryExhaustedEscalation(verifyStep.run_id, verifyStep.step_id, context["issues"] ?? output, "verification_retry_exhausted");
         scheduleRunCronTeardown(verifyStep.run_id);
         return { advanced: false, runCompleted: false };
       }
@@ -620,8 +634,8 @@ export function failStep(stepId: string, error: string): { retrying: boolean; ru
   const db = getDb();
 
   const step = db.prepare(
-    "SELECT run_id, retry_count, max_retries, type, current_story_id FROM steps WHERE id = ?"
-  ).get(stepId) as { run_id: string; retry_count: number; max_retries: number; type: string; current_story_id: string | null } | undefined;
+    "SELECT run_id, step_id, retry_count, max_retries, type, current_story_id FROM steps WHERE id = ?"
+  ).get(stepId) as { run_id: string; step_id: string; retry_count: number; max_retries: number; type: string; current_story_id: string | null } | undefined;
 
   if (!step) throw new Error(`Step not found: ${stepId}`);
 
@@ -643,6 +657,7 @@ export function failStep(stepId: string, error: string): { retrying: boolean; ru
         emitEvent({ ts: new Date().toISOString(), event: "story.failed", runId: step.run_id, workflowId: wfId, stepId: stepId, storyId: storyRow?.story_id, storyTitle: storyRow?.title, detail: error });
         emitEvent({ ts: new Date().toISOString(), event: "step.failed", runId: step.run_id, workflowId: wfId, stepId: stepId, detail: error });
         emitEvent({ ts: new Date().toISOString(), event: "run.failed", runId: step.run_id, workflowId: wfId, detail: "Story retries exhausted" });
+        emitRetryExhaustedEscalation(step.run_id, step.step_id, error, "story_retry_exhausted");
         scheduleRunCronTeardown(step.run_id);
         return { retrying: false, runFailed: true };
       }
@@ -667,6 +682,7 @@ export function failStep(stepId: string, error: string): { retrying: boolean; ru
     const wfId2 = getWorkflowId(step.run_id);
     emitEvent({ ts: new Date().toISOString(), event: "step.failed", runId: step.run_id, workflowId: wfId2, stepId: stepId, detail: error });
     emitEvent({ ts: new Date().toISOString(), event: "run.failed", runId: step.run_id, workflowId: wfId2, detail: "Step retries exhausted" });
+    emitRetryExhaustedEscalation(step.run_id, step.step_id, error, "step_retry_exhausted");
     scheduleRunCronTeardown(step.run_id);
     return { retrying: false, runFailed: true };
   } else {

@@ -148,6 +148,8 @@ steps:
       escalate_to: human     # Escalate to human
 ```
 
+When retries are exhausted, Antfarm now emits a human-visible `run.escalated` event (plus `run.failed`) containing workflow id, run id, failed step, and last error. If `notifications.url` is configured, this payload is also posted to the webhook.
+
 ### Template Variables
 
 Steps communicate through KEY: value pairs in their output. When an agent replies with:
