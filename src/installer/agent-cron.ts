@@ -88,12 +88,14 @@ The workflow cannot advance until you report. Your session ending without report
 }
 
 const DEFAULT_POLLING_TIMEOUT_SECONDS = 120;
-const DEFAULT_POLLING_MODEL = "default";
+// Use haiku as the polling model — it's cheap, fast, and just needs to peek+spawn.
+// "default" resolves to "anthropic/default" which is not in OpenClaw's allowed model list.
+const DEFAULT_POLLING_MODEL = "anthropic/claude-haiku-4-5";
 
 export function buildPollingPrompt(workflowId: string, agentId: string, workModel?: string): string {
   const fullAgentId = `${workflowId}_${agentId}`;
   const cli = resolveAntfarmCli();
-  const model = workModel ?? "default";
+  const model = workModel ?? "anthropic/claude-haiku-4-5";
   const workPrompt = buildWorkPrompt(workflowId, agentId);
 
   return `Step 1 — Quick check for pending work (lightweight, no side effects):
