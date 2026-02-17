@@ -39,15 +39,17 @@ describe("polling timeout sync across all workflows", () => {
       );
     });
 
-    it(`${name} workflow polling.model is set to 'default' (OpenClaw resolves model)`, async () => {
+    it(`${name} workflow polling.model is set to a valid model (not 'default'/'anthropic/default')`, async () => {
       const dir = path.join(WORKFLOWS_DIR, name);
       const spec = await loadWorkflowSpec(dir);
 
       assert.ok(spec.polling, `${name} should have a polling config`);
+      // 'default' resolves to 'anthropic/default' which is not in OpenClaw's allowed model list
+      // (fixed in KAIZEN-0191 — all workflows now use 'haiku' as polling model)
       assert.equal(
         spec.polling.model,
-        "default",
-        `${name} polling model should be "default" to let OpenClaw resolve the model, got: ${spec.polling.model}`
+        "haiku",
+        `${name} polling model should be "haiku" (not "default" which resolves to disallowed "anthropic/default"), got: ${spec.polling.model}`
       );
     });
   }

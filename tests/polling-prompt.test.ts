@@ -52,9 +52,11 @@ describe("buildPollingPrompt", () => {
     assert.ok(prompt.includes('"claude-opus-4-6"'), "should specify model for spawn");
   });
 
-  it("uses default model when workModel not provided", () => {
+  it("uses haiku as fallback model when workModel not provided", () => {
     const prompt = buildPollingPrompt("feature-dev", "developer");
-    assert.ok(prompt.includes('"default"'), "should use default model");
+    // "default" resolved to "anthropic/default" which is not in OpenClaw's allowlist
+    // (fixed in KAIZEN-0191 — fallback is now "anthropic/claude-haiku-4-5")
+    assert.ok(prompt.includes('"anthropic/claude-haiku-4-5"'), "should use haiku as fallback model");
   });
 
   it("instructs to include claimed JSON in spawned task", () => {
