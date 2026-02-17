@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-const DB_DIR = path.join(os.homedir(), ".openclaw", "antfarm");
-const DB_PATH = path.join(DB_DIR, "antfarm.db");
+const DB_DIR = process.env.ANTFARM_DB_DIR ?? path.join(os.homedir(), ".openclaw", "antfarm");
+const DB_PATH = process.env.ANTFARM_DB_PATH ?? path.join(DB_DIR, "antfarm.db");
 
 let _db: DatabaseSync | null = null;
 let _dbOpenedAt = 0;
@@ -111,4 +111,11 @@ export function nextRunNumber(): number {
 
 export function getDbPath(): string {
   return DB_PATH;
+}
+
+/** Reset cached db connection (for testing). */
+export function resetDb(): void {
+  if (_db) { try { _db.close(); } catch {} }
+  _db = null;
+  _dbOpenedAt = 0;
 }
