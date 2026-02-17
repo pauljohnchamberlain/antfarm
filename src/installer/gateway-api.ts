@@ -16,6 +16,8 @@ async function readOpenClawConfig(): Promise<{
   token?: string;
   authMode?: "token" | "password";
   password?: string;
+  bind?: string;
+  remoteUrl?: string;
 }> {
   const configPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
   try {
@@ -28,6 +30,8 @@ async function readOpenClawConfig(): Promise<{
       password:
         process.env.OPENCLAW_GATEWAY_PASSWORD ??
         config.gateway?.auth?.password,
+      bind: config.gateway?.bind,
+      remoteUrl: config.gateway?.remote?.url,
     };
   } catch {
     return {};
@@ -48,8 +52,24 @@ async function getGatewayConfig(): Promise<GatewayConfig> {
     secret = config.token;
   }
 
+  // When the gateway is bound to a non-localhost interface (e.g. tailnet), use the
+  // remote URL from config rather than hardcoding 127.0.0.1. This prevents silent
+  // connection failures when the gateway isn't reachable on loopback.
+  let gatewayUrl: string;
+  if (config.bind && config.bind !== "localhost" && config.bind !== "0.0.0.0") {
+    // Prefer explicit remote.url if set (already has host+port), else derive from bind+port
+    if (config.remoteUrl) {
+      // remote.url is typically ws:// — convert to http://
+      gatewayUrl = config.remoteUrl.replace(/^ws:\/\//, "http://").replace(/^wss:\/\//, "https://");
+    } else {
+      gatewayUrl = `http://${config.bind}:${port}`;
+    }
+  } else {
+    gatewayUrl = `http://127.0.0.1:${port}`;
+  }
+
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: gatewayUrl,
     token: config.token,
     secret,
   };
@@ -152,7 +172,7 @@ export async function createAgentCronJob(job: {
     }
 
     if (job.delivery?.mode === "none") {
-      args.push("--delivery", "none");
+      args.push("--no-deliver");
     }
 
     if (!job.enabled) {
