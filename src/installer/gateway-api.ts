@@ -95,30 +95,40 @@ export async function createAgentCronJob(job: {
   agentId: string;
   payload: { kind: string; message: string };
   enabled: boolean;
+  delivery?: { mode?: string; channel?: string; to?: string; bestEffort?: boolean };
 }): Promise<{ ok: boolean; error?: string; id?: string }> {
+  // Force silent cron delivery for Antfarm agent jobs to avoid unsupported-channel announce failures.
+  const normalizedJob = {
+    ...job,
+    delivery: { mode: "none" as const, ...(job.delivery ?? {}) },
+  };
+
   // --- Try HTTP first ---
-  const httpResult = await createAgentCronJobHTTP(job);
+  const httpResult = await createAgentCronJobHTTP(normalizedJob);
   if (httpResult !== null) return httpResult;
 
   // --- Fallback to CLI ---
   try {
-    const args = ["cron", "add", "--json", "--name", job.name];
+    const args = ["cron", "add", "--json", "--name", normalizedJob.name];
 
-    if (job.schedule.kind === "every" && job.schedule.everyMs) {
-      args.push("--every", `${job.schedule.everyMs}ms`);
+    if (normalizedJob.schedule.kind === "every" && normalizedJob.schedule.everyMs) {
+      args.push("--every", `${normalizedJob.schedule.everyMs}ms`);
     }
 
-    args.push("--session", job.sessionTarget === "isolated" ? "isolated" : "main");
+    args.push("--session", normalizedJob.sessionTarget === "isolated" ? "isolated" : "main");
 
-    if (job.agentId) {
-      args.push("--agent", job.agentId);
+    if (normalizedJob.agentId) {
+      args.push("--agent", normalizedJob.agentId);
     }
 
-    if (job.payload?.message) {
-      args.push("--message", job.payload.message);
+    if (normalizedJob.payload?.message) {
+      args.push("--message", normalizedJob.payload.message);
     }
 
-    if (!job.enabled) {
+    // Explicitly disable announce delivery; agent crons should never fail on channel routing.
+    args.push("--no-deliver");
+
+    if (!normalizedJob.enabled) {
       args.push("--disabled");
     }
 
@@ -144,6 +154,7 @@ async function createAgentCronJobHTTP(job: {
   agentId: string;
   payload: { kind: string; message: string };
   enabled: boolean;
+  delivery?: { mode?: string; channel?: string; to?: string; bestEffort?: boolean };
 }): Promise<{ ok: boolean; error?: string; id?: string } | null> {
   const gateway = await getGatewayConfig();
   try {
@@ -160,6 +171,13 @@ async function createAgentCronJobHTTP(job: {
 
     if (!response.ok) {
       const text = await response.text();
+      const lower = text.toLowerCase();
+      if (lower.includes("unsupported channel")) {
+        return {
+          ok: false,
+          error: `Gateway delivery channel is unsupported. Configure a supported announce channel (discord|telegram|signal|imessage) or keep delivery.mode=none for agent crons. Raw: ${text}`,
+        };
+      }
       return { ok: false, error: `Gateway returned ${response.status}: ${text}` };
     }
 
