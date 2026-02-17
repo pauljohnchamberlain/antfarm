@@ -7,7 +7,9 @@ import { readOpenClawConfig, writeOpenClawConfig } from "../installer/openclaw-c
 
 const MEDIC_CRON_NAME = "antfarm/medic";
 const MEDIC_EVERY_MS = 5 * 60 * 1000; // 5 minutes
-const MEDIC_MODEL = "default";
+// "default" resolves to "anthropic/default" which is not in OpenClaw's allowed model list.
+// Use haiku — it's cheap, fast, and just needs to run `antfarm medic run` and check output.
+const MEDIC_MODEL = "anthropic/claude-haiku-4-5";
 const MEDIC_TIMEOUT_SECONDS = 120;
 
 function buildMedicPrompt(): string {
