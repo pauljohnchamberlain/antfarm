@@ -59,6 +59,9 @@ export async function runWorkflow(params: {
     // Roll back the run since it can't advance without crons
     const db2 = getDb();
     db2.prepare("UPDATE runs SET status = 'failed', updated_at = ? WHERE id = ?").run(new Date().toISOString(), runId);
+    db2.prepare(
+      "UPDATE steps SET status = 'failed', output = 'Run failed during cron setup', updated_at = ? WHERE run_id = ? AND status IN ('waiting', 'pending', 'running')"
+    ).run(new Date().toISOString(), runId);
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`Cannot start workflow run: cron setup failed. ${message}`);
   }
