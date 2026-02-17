@@ -257,12 +257,22 @@ export async function installWorkflow(params: { workflowId: string }): Promise<W
     }
   }
   addSubagentAllowlist(config, provisioned.map((a) => a.id));
+
+  // Resolve the polling model from workflow spec to use as the agent's default model.
+  // Agents without an explicit model in workflow.yml would otherwise fall back to
+  // "anthropic/default" (OpenClaw's hard default) which may not be in the allowlist.
+  // Using the polling model ensures cron sessions always start successfully.
+  const DEFAULT_AGENT_FALLBACK_MODEL = "anthropic/claude-haiku-4-5";
+  const pollingModel = workflow.polling?.model ?? DEFAULT_AGENT_FALLBACK_MODEL;
+
   for (const agent of provisioned) {
     // Extract the local agent id (strip the workflow prefix + separator)
     const prefix = workflow.id + "_";
     const localId = agent.id.startsWith(prefix) ? agent.id.slice(prefix.length) : agent.id;
     const role = roleMap.get(localId) ?? inferRole(localId);
-    upsertAgent(list, { ...agent, role });
+    // Use explicit agent model, or fall back to polling model (not "default" which resolves to anthropic/default)
+    const model = agent.model ?? pollingModel;
+    upsertAgent(list, { ...agent, model, role });
   }
   await writeOpenClawConfig(configPath, config);
   await updateMainAgentGuidance();
