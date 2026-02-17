@@ -93,13 +93,17 @@ function countActiveRuns(workflowId: string): number {
 }
 
 /**
- * Check if crons already exist for a workflow.
+ * Get existing cron names for a workflow.
  */
-async function workflowCronsExist(workflowId: string): Promise<boolean> {
+async function getWorkflowCronNames(workflowId: string): Promise<Set<string>> {
   const result = await listCronJobs();
-  if (!result.ok || !result.jobs) return false;
+  const names = new Set<string>();
+  if (!result.ok || !result.jobs) return names;
   const prefix = `antfarm/${workflowId}/`;
-  return result.jobs.some((j) => j.name.startsWith(prefix));
+  for (const job of result.jobs) {
+    if (job.name.startsWith(prefix)) names.add(job.name);
+  }
+  return names;
 }
 
 /**
@@ -107,7 +111,12 @@ async function workflowCronsExist(workflowId: string): Promise<boolean> {
  * No-ops if crons already exist (another run of the same workflow is active).
  */
 export async function ensureWorkflowCrons(workflow: WorkflowSpec): Promise<void> {
-  if (await workflowCronsExist(workflow.id)) return;
+  const existingNames = await getWorkflowCronNames(workflow.id);
+  const expectedNames = workflow.agents.map((a) => `antfarm/${workflow.id}/${a.id}`);
+  const missingAgents = workflow.agents.filter((a) => !existingNames.has(`antfarm/${workflow.id}/${a.id}`));
+
+  // All expected jobs already exist.
+  if (missingAgents.length === 0 && existingNames.size >= expectedNames.length) return;
 
   // Preflight: verify cron tool is accessible before attempting to create jobs
   const preflight = await checkCronToolAvailable();
@@ -115,7 +124,36 @@ export async function ensureWorkflowCrons(workflow: WorkflowSpec): Promise<void>
     throw new Error(preflight.error!);
   }
 
-  await setupAgentCrons(workflow);
+  // If nothing exists yet, create full set.
+  if (existingNames.size === 0) {
+    await setupAgentCrons(workflow);
+    return;
+  }
+
+  // Partial set exists — heal by creating only missing cron jobs.
+  const everyMs = (workflow as any).cron?.interval_ms ?? DEFAULT_EVERY_MS;
+  for (let i = 0; i < workflow.agents.length; i++) {
+    const agent = workflow.agents[i];
+    const cronName = `antfarm/${workflow.id}/${agent.id}`;
+    if (existingNames.has(cronName)) continue;
+
+    const anchorMs = i * 60_000;
+    const agentId = `${workflow.id}/${agent.id}`;
+    const prompt = buildAgentPrompt(workflow.id, agent.id);
+
+    const result = await createAgentCronJob({
+      name: cronName,
+      schedule: { kind: "every", everyMs, anchorMs },
+      sessionTarget: "isolated",
+      agentId,
+      payload: { kind: "agentTurn", message: prompt },
+      enabled: true,
+    });
+
+    if (!result.ok) {
+      throw new Error(`Failed to create cron job for missing agent "${agent.id}": ${result.error}`);
+    }
+  }
 }
 
 /**

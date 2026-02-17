@@ -220,7 +220,17 @@ function cleanupAbandonedSteps(): void {
   // Use unixepoch() comparison so mixed timestamp formats (ISO and sqlite datetime)
   // are compared by actual time, not lexicographic string order.
   const abandonedSteps = db.prepare(
-    "SELECT id, step_id, run_id, retry_count, max_retries FROM steps WHERE status = 'running' AND COALESCE(unixepoch(updated_at), 0) < (unixepoch('now') - ?)"
+    `SELECT id, step_id, run_id, retry_count, max_retries
+       FROM steps
+      WHERE status = 'running'
+        AND COALESCE(
+              CASE
+                WHEN instr(updated_at, 'T') > 0
+                  THEN unixepoch(substr(replace(replace(updated_at, 'T', ' '), 'Z', ''), 1, 19))
+                ELSE unixepoch(updated_at)
+              END,
+              0
+            ) < (unixepoch('now') - ?)`
   ).all(abandonedThresholdSeconds) as { id: string; step_id: string; run_id: string; retry_count: number; max_retries: number }[];
 
   for (const step of abandonedSteps) {
@@ -250,7 +260,17 @@ function cleanupAbandonedSteps(): void {
 
   // Also reset any running stories that are abandoned
   const abandonedStories = db.prepare(
-    "SELECT id, retry_count, max_retries, run_id FROM stories WHERE status = 'running' AND COALESCE(unixepoch(updated_at), 0) < (unixepoch('now') - ?)"
+    `SELECT id, retry_count, max_retries, run_id
+       FROM stories
+      WHERE status = 'running'
+        AND COALESCE(
+              CASE
+                WHEN instr(updated_at, 'T') > 0
+                  THEN unixepoch(substr(replace(replace(updated_at, 'T', ' '), 'Z', ''), 1, 19))
+                ELSE unixepoch(updated_at)
+              END,
+              0
+            ) < (unixepoch('now') - ?)`
   ).all(abandonedThresholdSeconds) as { id: string; retry_count: number; max_retries: number; run_id: string }[];
 
   for (const story of abandonedStories) {
