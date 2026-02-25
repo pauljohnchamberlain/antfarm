@@ -140,6 +140,19 @@ async function main() {
     return;
   }
 
+  if (group === "test") {
+    const sub = args[1];
+    if (sub === "verify-cron-access") {
+      const isDryRun = args.includes("--dry-run");
+      const { verifyAccessAction } = await import("./test.js");
+      await verifyAccessAction(isDryRun);
+    } else {
+      process.stderr.write(`Unknown test subcommand: ${sub}\n`);
+      process.exit(1);
+    }
+    return;
+  }
+
   if (group === "update") {
     const repoRoot = join(__dirname, "..", "..");
     console.log("Pulling latest...");
