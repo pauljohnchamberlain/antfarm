@@ -128,6 +128,22 @@ function runCli(args: string[]): Promise<string> {
 const UPDATE_HINT =
   `This may be fixed by updating OpenClaw: npm update -g openclaw`;
 
+async function invokeGatewayTool(
+  tool: string,
+  args: Record<string, unknown>,
+  sessionKey = "main",
+): Promise<Response> {
+  const gateway = await getGatewayConfig();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
+
+  return fetch(`${gateway.url}/tools/invoke`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ tool, args, sessionKey }),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Cron operations — HTTP first, CLI fallback
 // ---------------------------------------------------------------------------
@@ -203,16 +219,12 @@ async function createAgentCronJobHTTP(job: {
   delivery?: { mode: "none" | "announce"; channel?: string; to?: string };
   enabled: boolean;
 }): Promise<{ ok: boolean; error?: string; id?: string } | null> {
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "add", job }, sessionKey: "agent:main:main" }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "add", job },
+      "agent:main:main",
+    );
 
     if (response.status === 404) return null; // signal CLI fallback
 
@@ -236,16 +248,12 @@ async function createAgentCronJobHTTP(job: {
  */
 export async function checkCronToolAvailable(): Promise<{ ok: boolean; error?: string }> {
   // Try HTTP
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "list" } }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "list" },
+      "agent:main:main",
+    );
 
     if (response.ok) return { ok: true };
 
@@ -288,16 +296,12 @@ export async function listCronJobs(): Promise<{ ok: boolean; jobs?: Array<{ id: 
 
 /** HTTP-only list. Returns null on 404/network error. */
 async function listCronJobsHTTP(): Promise<{ ok: boolean; jobs?: Array<{ id: string; name: string }>; error?: string } | null> {
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "list" }, sessionKey: "agent:main:main" }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "list" },
+      "agent:main:main",
+    );
 
     if (response.status === 404) return null;
 
@@ -343,16 +347,12 @@ export async function deleteCronJob(jobId: string): Promise<{ ok: boolean; error
 
 /** HTTP-only delete. Returns null on 404/network error. */
 async function deleteCronJobHTTP(jobId: string): Promise<{ ok: boolean; error?: string } | null> {
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "remove", id: jobId }, sessionKey: "agent:main:main" }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "remove", id: jobId },
+      "agent:main:main",
+    );
 
     if (response.status === 404) return null;
 
