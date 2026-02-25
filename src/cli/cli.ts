@@ -110,6 +110,8 @@ function printUsage() {
       "antfarm step fail <step-id> <error>  Fail step with retry logic",
       "antfarm step stories <run-id>       List stories for a run",
       "",
+      "antfarm test verify-cron-access [--dry-run]  Verify cron tool access",
+      "",
       "antfarm medic install                Install medic watchdog cron",
       "antfarm medic uninstall              Remove medic cron",
       "antfarm medic run                    Run medic check now (manual trigger)",

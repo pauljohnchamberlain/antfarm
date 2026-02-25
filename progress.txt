@@ -80,3 +80,15 @@ Started: 2026-02-11 05:47 ET
 - All 105 tests pass, build passes, typecheck passes
 - Files changed: src/installer/gateway-api.ts (cleanup), tests/gateway-api-model.test.ts (new, committed in prior fix)
 - **Learnings:** Merge conflict resolution can leave artifacts beyond standard markers; always grep for commit message text in source
+
+## 2026-02-25 09:22 - US-001: Create test command module with verify-cron-access subcommand
+- Created `src/cli/test.ts` with exported `verifyAccessAction(isDryRun: boolean): Promise<void>` function
+- Imports `checkCronToolAvailable` from gateway-api, calls it and logs result to stdout
+- Outputs "Cron access: OK" or "Cron access: FAILED" + error details, with "(dry-run)" label when isDryRun=true
+- Calls process.exit(0) on success, process.exit(1) on failure (either ok=false or exception)
+- Created `src/cli/test.test.ts` with 2 unit tests: verifyAccessAction is exported, accepts isDryRun parameter
+- Created `tests/test-verify-cron-access.test.ts` with 4 CLI integration tests: command exists, outputs message, --dry-run flag, error on unknown action
+- Wired `test verify-cron-access` command into `src/cli/cli.ts` via if-chain after "ant" command
+- All 6 tests pass (2 unit + 4 integration), build passes, typecheck passes
+- Files changed: `src/cli/test.ts` (new), `src/cli/test.test.ts` (new), `src/cli/cli.ts` (modified), `tests/test-verify-cron-access.test.ts` (new)
+- **Learnings:** CLI tests that call process.exit() need integration testing via execFileSync; gateway-api functions use fetch internally which can be mocked globally; TypeScript .test.ts files in tests/ are run directly by node --test
