@@ -16,6 +16,8 @@ async function readOpenClawConfig(): Promise<{
   token?: string;
   authMode?: "token" | "password";
   password?: string;
+  bind?: string;
+  remoteUrl?: string;
 }> {
   const configPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
   try {
@@ -28,6 +30,8 @@ async function readOpenClawConfig(): Promise<{
       password:
         process.env.OPENCLAW_GATEWAY_PASSWORD ??
         config.gateway?.auth?.password,
+      bind: config.gateway?.bind,
+      remoteUrl: config.gateway?.remote?.url,
     };
   } catch {
     return {};
@@ -48,8 +52,24 @@ async function getGatewayConfig(): Promise<GatewayConfig> {
     secret = config.token;
   }
 
+  // When the gateway is bound to a non-localhost interface (e.g. tailnet), use the
+  // remote URL from config rather than hardcoding 127.0.0.1. This prevents silent
+  // connection failures when the gateway isn't reachable on loopback.
+  let gatewayUrl: string;
+  if (config.bind && config.bind !== "localhost" && config.bind !== "0.0.0.0") {
+    // Prefer explicit remote.url if set (already has host+port), else derive from bind+port
+    if (config.remoteUrl) {
+      // remote.url is typically ws:// — convert to http://
+      gatewayUrl = config.remoteUrl.replace(/^ws:\/\//, "http://").replace(/^wss:\/\//, "https://");
+    } else {
+      gatewayUrl = `http://${config.bind}:${port}`;
+    }
+  } else {
+    gatewayUrl = `http://127.0.0.1:${port}`;
+  }
+
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: gatewayUrl,
     token: config.token,
     secret,
   };
@@ -108,6 +128,22 @@ function runCli(args: string[]): Promise<string> {
 const UPDATE_HINT =
   `This may be fixed by updating OpenClaw: npm update -g openclaw`;
 
+async function invokeGatewayTool(
+  tool: string,
+  args: Record<string, unknown>,
+  sessionKey = "main",
+): Promise<Response> {
+  const gateway = await getGatewayConfig();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
+
+  return fetch(`${gateway.url}/tools/invoke`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ tool, args, sessionKey }),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Cron operations — HTTP first, CLI fallback
 // ---------------------------------------------------------------------------
@@ -152,7 +188,7 @@ export async function createAgentCronJob(job: {
     }
 
     if (job.delivery?.mode === "none") {
-      args.push("--delivery", "none");
+      args.push("--no-deliver");
     }
 
     if (!job.enabled) {
@@ -183,16 +219,12 @@ async function createAgentCronJobHTTP(job: {
   delivery?: { mode: "none" | "announce"; channel?: string; to?: string };
   enabled: boolean;
 }): Promise<{ ok: boolean; error?: string; id?: string } | null> {
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "add", job }, sessionKey: "agent:main:main" }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "add", job },
+      "agent:main:main",
+    );
 
     if (response.status === 404) return null; // signal CLI fallback
 
@@ -216,16 +248,12 @@ async function createAgentCronJobHTTP(job: {
  */
 export async function checkCronToolAvailable(): Promise<{ ok: boolean; error?: string }> {
   // Try HTTP
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "list" } }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "list" },
+      "agent:main:main",
+    );
 
     if (response.ok) return { ok: true };
 
@@ -268,16 +296,12 @@ export async function listCronJobs(): Promise<{ ok: boolean; jobs?: Array<{ id: 
 
 /** HTTP-only list. Returns null on 404/network error. */
 async function listCronJobsHTTP(): Promise<{ ok: boolean; jobs?: Array<{ id: string; name: string }>; error?: string } | null> {
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "list" }, sessionKey: "agent:main:main" }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "list" },
+      "agent:main:main",
+    );
 
     if (response.status === 404) return null;
 
@@ -323,16 +347,12 @@ export async function deleteCronJob(jobId: string): Promise<{ ok: boolean; error
 
 /** HTTP-only delete. Returns null on 404/network error. */
 async function deleteCronJobHTTP(jobId: string): Promise<{ ok: boolean; error?: string } | null> {
-  const gateway = await getGatewayConfig();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (gateway.secret) headers["Authorization"] = `Bearer ${gateway.secret}`;
-
-    const response = await fetch(`${gateway.url}/tools/invoke`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ tool: "cron", args: { action: "remove", id: jobId }, sessionKey: "agent:main:main" }),
-    });
+    const response = await invokeGatewayTool(
+      "cron",
+      { action: "remove", id: jobId },
+      "agent:main:main",
+    );
 
     if (response.status === 404) return null;
 
